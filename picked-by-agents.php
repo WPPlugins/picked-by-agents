@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       Picked by Agents
  * Description:       Connects your site to Picked by Agents. Counts visits from AI assistants and people, and makes the fixes you approve to what search engines and AI assistants read.
- * Version:           0.4.1
+ * Version:           0.5.0
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Author:            Picked by Agents
@@ -10,7 +10,7 @@
  * License:           GPL-2.0-or-later
  * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
  *
- * Three files. This one connects: the key, the check-in with Picked by
+ * This file connects: the key, the check-in with Picked by
  * Agents, the visits it reports, and the page script that counts people.
  * fixes.php keeps and applies approved fixes. admin.php is the settings page.
  *
@@ -28,8 +28,28 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'PICKBYAG_VERSION', '0.4.1' );
-define( 'PICKBYAG_CONNECTOR', 'wordpress/0.4.1' );
+// The last line of defence. If a fatal error ever starts in this plugin's own
+// files, it switches itself off, so the next page loads as if it had never
+// been installed. Nobody needs the dashboard or the host to get the site back.
+// ponytail: single sites only; a network-activated copy stays on.
+register_shutdown_function(
+	function () {
+		$error = error_get_last();
+		if ( ! $error || ! in_array( $error['type'], array( E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR ), true )
+			|| ! function_exists( 'get_option' )
+			|| 0 !== strpos( wp_normalize_path( $error['file'] ), wp_normalize_path( __DIR__ ) . '/' ) ) {
+			return;
+		}
+		$active = (array) get_option( 'active_plugins', array() );
+		$left   = array_values( array_diff( $active, array( plugin_basename( __FILE__ ) ) ) );
+		if ( count( $left ) !== count( $active ) ) {
+			update_option( 'active_plugins', $left );
+		}
+	}
+);
+
+define( 'PICKBYAG_VERSION', '0.5.0' );
+define( 'PICKBYAG_CONNECTOR', 'wordpress/0.5.0' );
 define( 'PICKBYAG_DEFAULT_BOTS', 'GPTBot|OAI-SearchBot|ChatGPT-User|ClaudeBot|Claude-SearchBot|Claude-User|anthropic-ai|PerplexityBot|Perplexity-User|meta-externalagent|meta-externalfetcher|Amazonbot|Bytespider|CCBot|DuckAssistBot|MistralAI-User|cohere-ai|YouBot|Google-CloudVertexBot' );
 define( 'PICKBYAG_DEFAULT_REFERRERS', 'chatgpt\.com|chat\.openai\.com|perplexity\.ai|claude\.ai|gemini\.google\.com|copilot\.microsoft\.com|meta\.ai|grok\.com' );
 // Assets nobody asks an assistant about. robots.txt, sitemaps and llms.txt
@@ -65,6 +85,7 @@ pickbyag_upgrade_options();
 
 require_once __DIR__ . '/fixes.php';
 require_once __DIR__ . '/admin.php';
+require_once __DIR__ . '/editorial.php';
 
 // The key, from wherever it was set: wp-config, the file that comes inside a
 // download made for one business (nothing to paste), or the settings page.
@@ -116,12 +137,29 @@ function pickbyag_matches( $source, $subject ) {
 // state of every fix here (pauses and undos included), and takes back the
 // lists of visitors to watch for and the approved fixes. Blocking, so it only
 // runs from WP-Cron and the settings page, never while a visitor waits.
-function pickbyag_checkin() {
-	$key = pickbyag_key();
-	if ( '' === $key ) {
-		return;
+function pickbyag_checkin( $need_editorial = false ) {
+	if ( '' === pickbyag_key() ) {
+		return false;
 	}
+	global $wpdb;
+	// A response from an earlier check-in must not replace a newer review list.
+	$lock = 'pba-checkin-' . md5( DB_NAME . ':' . $wpdb->options );
+	// phpcs:disable WordPress.DB.DirectDatabaseQuery
+	if ( '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 0)', $lock ) ) ) {
+		return false;
+	}
+	try {
+		return pickbyag_checkin_once( $need_editorial );
+	} finally {
+		$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock ) );
+	}
+	// phpcs:enable WordPress.DB.DirectDatabaseQuery
+}
+
+function pickbyag_checkin_once( $need_editorial ) {
+	$key = pickbyag_key();
 	$error = '';
+	$editorial_ok = false;
 	$res   = wp_remote_post(
 		pickbyag_home() . '/connect-api/config',
 		array(
@@ -158,6 +196,9 @@ function pickbyag_checkin() {
 			if ( isset( $config['fixes'] ) && is_array( $config['fixes'] ) ) {
 				pickbyag_sync( $config['fixes'] );
 			}
+			if ( isset( $config['editorial'] ) ) {
+				$editorial_ok = $key === pickbyag_key() && pickbyag_editorial_sync( $config['editorial'], $config['editorialAck'] ?? null );
+			}
 		}
 	}
 	// A home base that is down is asked again in five minutes, not on every
@@ -176,6 +217,7 @@ function pickbyag_checkin() {
 		),
 		false
 	);
+	return '' === $error && ( ! $need_editorial || $editorial_ok );
 }
 add_action( 'pickbyag_checkin', 'pickbyag_checkin' );
 // Call home the moment the plugin is switched on, so a download that carries

@@ -1,6 +1,7 @@
 // Picked by Agents page script. The connector on a site adds it to the site's
 // pages. It reports page views and the steps people take toward becoming a
-// customer: tapping a phone number, sending a form, going to a booking site.
+// customer: tapping a phone number, copying it, sending a form, going to a
+// booking site, pressing a button (by the label the site gave it).
 // No cookies, nothing kept in the browser, and nothing typed into a form is
 // ever read.
 // ponytail: counts page loads; a site that changes pages without loading
@@ -40,19 +41,43 @@
   document.addEventListener(
     "click",
     function (e) {
-      var a = e.target && e.target.closest && e.target.closest("a[href]");
-      if (!a) return;
-      var scheme = (a.getAttribute("href").match(/^(tel|mailto|sms):/i) ||
-        [])[1];
+      var t = e.target && e.target.closest ? e.target : null;
+      if (!t) return;
+      var a = t.closest("a[href]");
+      var scheme =
+        a && (a.getAttribute("href").match(/^(tel|mailto|sms):/i) || [])[1];
       if (scheme)
-        send(
+        return send(
           { tel: "call", mailto: "email", sms: "text" }[scheme.toLowerCase()],
         );
-      else if (/^https?:$/.test(a.protocol) && a.hostname !== location.hostname)
+      if (a && /^https?:$/.test(a.protocol) && a.hostname !== location.hostname)
         send("out", a.hostname + a.pathname);
+      // A button, or a link dressed as one. The label is the site's own
+      // words; a form's send button is counted when the form is sent.
+      var b = t.closest(
+        "button,[role=button],input[type=button],a[class*=button],a[class*=btn]",
+      );
+      if (!b || (b.form && b.type === "submit")) return;
+      var label = (b.innerText || b.value || b.getAttribute("aria-label") || "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 80);
+      if (label) send("click", label);
     },
     true,
   );
+  // Someone at a computer copies the number to dial it. Only that it looks
+  // like a phone number is sent, never the text, and never from a field.
+  document.addEventListener("copy", function () {
+    var el = document.activeElement;
+    if (el && /^(input|textarea)$/i.test(el.tagName)) return;
+    var text = String(window.getSelection() || "").trim();
+    if (
+      /^\+?[\d\s().-]{7,20}$/.test(text) &&
+      text.replace(/\D/g, "").length >= 7
+    )
+      send("copy");
+  });
   document.addEventListener(
     "submit",
     function (e) {

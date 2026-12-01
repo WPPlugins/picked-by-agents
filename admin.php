@@ -152,7 +152,7 @@ function pickbyag_settings_page() {
 							<p>Already set. There is nothing to paste.</p>
 						<?php else : ?>
 							<input name="pickbyag_key" id="pickbyag_key" type="text" class="regular-text code" autocomplete="off" value="<?php echo esc_attr( $key ); ?>">
-							<p class="description">The key is in your Picked by Agents account, on the Connect page. Nothing is sent anywhere until it is added.</p>
+							<p class="description">The key is in your Picked by Agents account, on the Connect page. Once connected, this plugin serves a Google verification file. Google grants Picked by Agents verified owner access to this website address in Search Console so it can report search performance, even with SEO fixes off.</p>
 						<?php endif; ?>
 					</td>
 				</tr>

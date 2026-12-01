@@ -123,6 +123,7 @@ function pickbyag_report() {
 	}
 	return array(
 		'supports' => $supports,
+		'editorial' => pickbyag_editorial_report(),
 		'seo'      => pickbyag_seo(),
 		'paused'   => pickbyag_paused(),
 		// Crawler visits are seen only when a request reaches PHP.
@@ -599,21 +600,25 @@ add_filter(
 
 // Files and redirects, answered before WordPress builds a page.
 function pickbyag_answer() {
-	if ( is_admin() || ! in_array( $_SERVER['REQUEST_METHOD'] ?? 'GET', array( 'GET', 'HEAD' ), true ) ) { // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
-		return;
-	}
-	$file = pickbyag_here( 'file' )[0] ?? null;
-	if ( $file ) {
-		status_header( 200 );
-		header( 'Content-Type: ' . ( preg_match( '/\.html$/', $file['target'] ) ? 'text/html' : 'text/plain' ) . '; charset=utf-8' );
-		header( 'X-Content-Type-Options: nosniff' );
-		header( 'Cache-Control: public, max-age=300' );
-		echo $file['data']['body']; // phpcs:ignore WordPress.Security.EscapeOutput -- plain text, checked to hold no markup.
-		exit;
-	}
-	$moved = pickbyag_here( 'redirect' )[0] ?? null;
-	if ( $moved && wp_safe_redirect( $moved['data']['to'], $moved['data']['status'], 'Picked by Agents' ) ) {
-		exit;
+	try {
+		if ( is_admin() || ! in_array( $_SERVER['REQUEST_METHOD'] ?? 'GET', array( 'GET', 'HEAD' ), true ) ) { // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+			return;
+		}
+		$file = pickbyag_here( 'file' )[0] ?? null;
+		if ( $file ) {
+			status_header( 200 );
+			header( 'Content-Type: ' . ( preg_match( '/\.html$/', $file['target'] ) ? 'text/html' : 'text/plain' ) . '; charset=utf-8' );
+			header( 'X-Content-Type-Options: nosniff' );
+			header( 'Cache-Control: public, max-age=300' );
+			echo $file['data']['body']; // phpcs:ignore WordPress.Security.EscapeOutput -- plain text, checked to hold no markup.
+			exit;
+		}
+		$moved = pickbyag_here( 'redirect' )[0] ?? null;
+		if ( $moved && wp_safe_redirect( $moved['data']['to'], $moved['data']['status'], 'Picked by Agents' ) ) {
+			exit;
+		}
+	} catch ( \Throwable $e ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement
+		// Fail open: WordPress answers as if the plugin were not here.
 	}
 }
 add_action( 'init', 'pickbyag_answer', 1 );
